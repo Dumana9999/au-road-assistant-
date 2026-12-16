@@ -118,4 +118,36 @@
 
 <script>
 
- 
+const map = L.map('map').setView([48.5, 15.5], 5);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+let marker, circle;
+function findMe() {
+  const status = document.getElementById('status');
+  if (!window.isSecureContext) { status.textContent = 'GPS изисква HTTPS'; return; }
+  if (!navigator.geolocation) { status.textContent = 'GPS не се поддържа'; return; }
+  status.textContent = 'Търси GPS...';
+  navigator.geolocation.getCurrentPosition(({coords}) => {
+    const {latitude, longitude, accuracy} = coords;
+    const pos = [latitude, longitude];
+    document.getElementById('lat').textContent = latitude.toFixed(5);
+    document.getElementById('lon').textContent = longitude.toFixed(5);
+    document.getElementById('accuracy').textContent = Math.round(accuracy) + ' m';
+    status.textContent = 'Активен';
+    if (marker) marker.setLatLng(pos); else marker = L.marker(pos).addTo(map);
+    if (circle) circle.setLatLng(pos).setRadius(accuracy); else circle = L.circle(pos, {radius: accuracy}).addTo(map);
+    map.setView(pos, 15);
+  }, error => { status.textContent = ({1:'Разреши достъпа до GPS',2:'Няма GPS сигнал',3:'GPS не отговаря'})[error.code] || 'GPS грешка'; }, {enableHighAccuracy:true, timeout:15000, maximumAge:0});
+}
+function openRoute() {
+  const url = new URL('https://www.google.com/maps/dir/');
+  url.searchParams.set('api','1');
+  url.searchParams.set('destination','Burgas, Bulgaria');
+  url.searchParams.set('travelmode','driving');
+  url.searchParams.set('waypoints','Vienna, Austria|Budapest, Hungary|Vidin, Bulgaria');
+  window.location.href = url.toString();
+}
+</script>
+</body>
+</html>

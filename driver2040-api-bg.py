@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Read-only RIA DATEX II diagnostic; never invent road or speed data."""
+import json, pathlib, sys, urllib.request, datetime
+URL="https://traffic.api.bg/EsriBg.RIA.DatexII.WebApi/api/Accident/json"
+def walk(x):
+    if isinstance(x,dict):
+        for k,v in x.items():
+            yield k,v
+            yield from walk(v)
+    elif isinstance(x,list):
+        for v in x:
+            yield from walk(v)
+def check():
+    out={"source":"АПИ България / DATEX II / Accident","checked_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"status":"unavailable","records":None,"speed_limits":None,"hazards_5km":None}
+    try:
+        req=urllib.request.Request(URL,headers={"Accept":"application/json","User-Agent":"DRIVER2040-diagnostic/1.0"})
+        with urllib.request.urlopen(req,timeout=25) as r:
+            out["http"]=r.status
+            raw=r.read(25_000_001)
+        if len(raw)>25_000_000: raise ValueError("response too large")
+        data=json.loads(raw)
+        if not isinstance(data,(dict,list)): raise ValueError("unexpected JSON")
+        records=[]
+        recognized=False
+        for k,v in walk(data):
+            if k.split(":")[-1].lower()=="situationrecord":
+                recognized=True
+                records.extend(v if isinstance(v,list) else [v] if isinstance(v,dict) else [])
+        out["status"]="json_received"
+        if recognized:
+            out["records"]=sum(isinstance(x,dict) for x in records)
+        out["message"]="Получен JSON от АПИ. Няма потвърдени ограничения на скоростта или опасности по маршрута."
+    except Exception as e:
+        out["http"]=getattr(e,"code",out.get("http"))
+        out["error"]=str(e)
+        out["message"]="Няма реални данни от АПИ."
+    return out
+if __name__=="__main__":
+    result=check()
+    print(json.dumps(result,ensure_ascii=False,indent=2))
+    sys.exit(0 if result["status"]=="json_received" else 1)

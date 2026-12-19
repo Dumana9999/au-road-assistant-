@@ -31,7 +31,7 @@ def schema_paths(value, limit=120):
     visit(value)
     return [{"path": p, "types": sorted(t)} for p, t in sorted(paths.items())]
 def check():
-    out={"source":"АПИ България / DATEX II / Accident","checked_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"schema_version":2,"status":"unavailable","records":None,"speed_limits":None,"hazards_5km":None}
+    out={"source":"АПИ България / DATEX II / Accident","checked_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"schema_version":3,"status":"unavailable","records":None,"speed_limits":None,"hazards_5km":None}
     try:
         req=urllib.request.Request(URL,headers={"Accept":"application/json","User-Agent":"DRIVER2040-diagnostic/1.0"})
         with urllib.request.urlopen(req,timeout=25) as r:
@@ -49,9 +49,20 @@ def check():
         out["status"]="json_received"
         out["response_schema"]=schema_paths(data)
         out["record_schema"]=schema_paths([x for x in records[:5] if isinstance(x,dict)]) if records else []
-        if recognized:
-            out["records"]=sum(isinstance(x,dict) for x in records)
-        out["message"]="Получен JSON от АПИ. Няма потвърдени ограничения на скоростта или опасности по маршрута."
+        publication=data.get("sitSituationPublication") if isinstance(data,dict) else None
+        situations=publication.get("situation") if isinstance(publication,dict) else None
+        if isinstance(situations,list):
+            out["situation_count"]=len(situations)
+        if isinstance(situations,list) and not situations:
+            out["records"]=0
+            out["message"]="АПИ отговаря. Получен е празен списък със ситуации (0 записа в Accident). Това не потвърждава безопасен маршрут."
+        elif recognized and all(isinstance(x,dict) for x in records):
+            out["records"]=len(records)
+            out["message"]="Получен JSON от АПИ. Разпознати записи; позициите и маршрутът не са проверени."
+        else:
+            out["message"]="Получен JSON от АПИ. Структурата на записите не е потвърдена."
+        # Accident is not a verified source of statutory speed limits.
+        # Route-relative hazards remain unknown until matched to a real route."
     except Exception as e:
         out["http"]=getattr(e,"code",out.get("http"))
         out["error"]=type(e).__name__

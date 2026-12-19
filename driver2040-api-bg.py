@@ -10,8 +10,28 @@ def walk(x):
     elif isinstance(x,list):
         for v in x:
             yield from walk(v)
+def schema_paths(value, limit=120):
+    """Report field names and JSON types only; never publish source values."""
+    paths = {}
+    def visit(obj, path="$", depth=0):
+        if depth > 12 or len(paths) >= limit:
+            return
+        kind = ("null" if obj is None else "boolean" if isinstance(obj, bool)
+                else "object" if isinstance(obj, dict) else "array" if isinstance(obj, list)
+                else "number" if isinstance(obj, (int, float)) else "string")
+        paths.setdefault(path, set()).add(kind)
+        if isinstance(obj, dict):
+            for key, child in obj.items():
+                key = str(key)
+                safe = key if len(key) <= 80 and key.replace("_","").replace("-","").replace(":","").replace(".","").isalnum() and not key.isdigit() else "[field]"
+                visit(child, path + "." + safe, depth + 1)
+        elif isinstance(obj, list):
+            for child in obj[:5]:
+                visit(child, path + "[]", depth + 1)
+    visit(value)
+    return [{"path": p, "types": sorted(t)} for p, t in sorted(paths.items())]
 def check():
-    out={"source":"АПИ България / DATEX II / Accident","checked_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"status":"unavailable","records":None,"speed_limits":None,"hazards_5km":None}
+    out={"source":"АПИ България / DATEX II / Accident","checked_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"schema_version":2,"status":"unavailable","records":None,"speed_limits":None,"hazards_5km":None}
     try:
         req=urllib.request.Request(URL,headers={"Accept":"application/json","User-Agent":"DRIVER2040-diagnostic/1.0"})
         with urllib.request.urlopen(req,timeout=25) as r:
@@ -27,12 +47,14 @@ def check():
                 recognized=True
                 records.extend(v if isinstance(v,list) else [v] if isinstance(v,dict) else [])
         out["status"]="json_received"
+        out["response_schema"]=schema_paths(data)
+        out["record_schema"]=schema_paths([x for x in records[:5] if isinstance(x,dict)]) if records else []
         if recognized:
             out["records"]=sum(isinstance(x,dict) for x in records)
         out["message"]="Получен JSON от АПИ. Няма потвърдени ограничения на скоростта или опасности по маршрута."
     except Exception as e:
         out["http"]=getattr(e,"code",out.get("http"))
-        out["error"]=str(e)
+        out["error"]=type(e).__name__
         out["message"]="Няма реални данни от АПИ."
     return out
 if __name__=="__main__":

@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <title>DRIVER 2040</title>
+
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  />
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: #101820;
+      color: white;
+    }
+
+    header {
+      background: #0b6e4f;
+      padding: 16px;
+      text-align: center;
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 24px;
+    }
+
+    header p {
+      margin: 5px 0 0;
+      font-size: 14px;
+    }
+
+    #map {
+      width: 100%;
+      height: 55vh;
+    }
+
+    .panel {
+      padding: 15px;
+    }
+
+    button {
+      width: 100%;
+      padding: 15px;
+      margin-bottom: 10px;
+      border: none;
+      border-radius: 4px;
+      font-size: 18px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    .gps {
+      background: #18a558;
+      color: white;
+    }
+
+    .route {
+      background: #f4a261;
+      color: black;
+    }
+
+    .info {
+      background: #1f2933;
+      padding: 12px;
+      border-radius: 4px;
+      margin-top: 5px;
+      line-height: 1.6;
+    }
+
+    .status {
+      color: #ffd166;
+      font-weight: bold;
+    }
+  </style>
+</head>
+
+<body>
+
+<header>
+  <h1>🚗 DRIVER 2040</h1>
+  <p>Защитен тест на TomTom • GPS координати се изпращат само при активен GPS</p>
+</header>
+
+<div id="map"></div>
+
+<div class="panel">
+
+  <button class="gps" onclick="findMe()">
+    📍 Старт на GPS проследяване
+  </button>
+
+  <button class="route" onclick="stopTracking()">Стоп на GPS</button>
+  <button class="route" onclick="openRoute()">
+    🧭 Маршрут до България
+  </button>
+
+  <div class="info">
+    <div>TomTom API: <span id="roadStatus">чака GPS</span></div>
+    <div>Разпознат близък път (непотвърден): <span id="roadCandidate">—</span></div>
+    <div>Ограничение на съвпадналия адрес (непотвърдено за автомобила): <span id="limitCandidate">—</span></div>
+    <div>Текущо ограничение на маршрута: няма потвърдени данни</div>
+    <div>Опасности 5 км напред: няма реални данни по маршрута</div>
+    <div>Предупреждение 1 км напред: няма потвърдени данни</div>
+    <div>Следвай пътните знаци. Тестов режим — без автоматични гласови предупреждения.</div>
+  </div>
+  <div class="info">
+    <div>GPS статус: <span id="status" class="status">чака...</span></div>
+    <div>Ширина: <span id="lat">---</span></div>
+    <div>Дължина: <span id="lon">---</span></div>
+    <div>Точност: <span id="accuracy">---</span></div>
+  </div>
+
+</div>
+
+<script
+  src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js">
+</script>
+
+<script>
+
+const map = L.map('map').setView([48.5, 15.5], 5);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+let marker, circle, watchId = null, firstFix = true;
+let latestFix=null, roadTimer=null, roadAbort=null, roadGeneration=0;
+function roadText(id,value){document.getElementById(id).textContent=value;}
+function clearRoad(message){roadText('roadStatus',message);roadText('roadCandidate','—');roadText('limitCandidate','—');}
+async function refreshRoad(){
+ if(watchId===null||roadAbort||!latestFix)return;
+ if(!window.isSecureContext||location.protocol!=='https:'){clearRoad('Изисква HTTPS');return;}
+ if(Date.now()-latestFix.time>20000||latestFix.accuracy>25){clearRoad('GPS не е достатъчно точен или актуален');return;}
+ const generation=roadGeneration, fix=latestFix, controller=new AbortController();roadAbort=controller;
+ const timeout=setTimeout(()=>controller.abort(),12000);
+ clearRoad('Проверка…');
+ try{
+ const res=await fetch('./road',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({lat:fix.lat,lon:fix.lon,accuracy:fix.accuracy,heading:fix.heading}),signal:controller.signal});
+ if(!res.ok)throw Error('HTTP '+res.status);
+ const d=await res.json();
+ if(generation!==roadGeneration||watchId===null)return;
+ if(Date.now()-fix.time>20000){clearRoad('GPS заявката е остаряла');return;}
+ if(latestFix&&Math.hypot((latestFix.lat-fix.lat)*111320,(latestFix.lon-fix.lon)*111320*Math.cos(fix.lat*Math.PI/180))>30){clearRoad('Позицията се е променила — чака нова проверка');return;}
+ if(d.source!=='TomTom'){clearRoad('Неочакван API отговор');return;}
+ roadText('roadStatus',(d.upstream_http?'HTTP '+d.upstream_http+' • ':'')+(d.detail||d.status||'Неизвестен статус'));
+ if(d.status==='candidate_only'){
+ roadText('roadCandidate',typeof d.road_candidate==='string'?d.road_candidate:'—');
+ const l=d.posted_limit_candidate;
+ if(l&&Number.isFinite(l.value)&&['KPH','MPH'].includes(l.unit))roadText('limitCandidate',l.value+' '+(l.unit==='KPH'?'км/ч':'mph'));
+ }
+ }catch(e){if(generation===roadGeneration)clearRoad('Няма реални данни — '+(e.name==='AbortError'?'изтекло време':e.message));}
+ finally{clearTimeout(timeout);if(roadAbort===controller)roadAbort=null;}
+}
+
+function findMe() {
+  const status = document.getElementById('status');
+  if (!window.isSecureContext) { status.textContent = 'GPS изисква HTTPS'; return; }
+  if (!navigator.geolocation) { status.textContent = 'GPS не се поддържа'; return; }
+  if (watchId !== null) return;
+  firstFix = true;
+  roadGeneration++;latestFix=null;clearRoad('Чака GPS');
+  status.textContent = 'Търси GPS...';
+  watchId = navigator.geolocation.watchPosition(({coords,timestamp}) => {
+    const {latitude, longitude, accuracy} = coords;
+    const pos = [latitude, longitude];
+    document.getElementById('lat').textContent = latitude.toFixed(5);
+    document.getElementById('lon').textContent = longitude.toFixed(5);
+    document.getElementById('accuracy').textContent = Math.round(accuracy) + ' m';
+    status.textContent = 'Активен';
+    const first=!latestFix;
+    latestFix={lat:latitude,lon:longitude,accuracy,heading:coords.heading,time:timestamp};
+    if(first)refreshRoad();
+    if (marker) marker.setLatLng(pos); else marker = L.marker(pos).addTo(map);
+    if (circle) circle.setLatLng(pos).setRadius(accuracy); else circle = L.circle(pos, {radius: accuracy}).addTo(map);
+    if (firstFix) { map.setView(pos, 15); firstFix = false; } else { map.panTo(pos, {animate:false}); }
+  }, error => { latestFix=null;roadGeneration++;if(roadAbort)roadAbort.abort();clearRoad('GPS грешка'); status.textContent = ({1:'Разреши достъпа до GPS',2:'Няма GPS сигнал',3:'GPS не отговаря'})[error.code] || 'GPS грешка'; if(error.code === 1 && watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; } }, {enableHighAccuracy:true, timeout:15000, maximumAge:0});
+  if(roadTimer!==null)clearInterval(roadTimer);
+  roadTimer=setInterval(refreshRoad,10000);
+}
+function stopTracking() {
+  roadGeneration++;latestFix=null;if(roadAbort){roadAbort.abort();roadAbort=null;}if(roadTimer!==null){clearInterval(roadTimer);roadTimer=null;}clearRoad('Спрян');
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+  document.getElementById('status').textContent = 'Спрян';
+}
+window.addEventListener('pagehide', stopTracking);
+if (!window.isSecureContext) document.getElementById('status').textContent = 'GPS изисква HTTPS';
+function openRoute() {
+  const url = new URL('https://www.google.com/maps/dir/');
+  url.searchParams.set('api','1');
+  url.searchParams.set('destination','Burgas, Bulgaria');
+  url.searchParams.set('travelmode','driving');
+  url.searchParams.set('waypoints','Vienna, Austria|Budapest, Hungary|Vidin, Bulgaria');
+  window.location.href = url.toString();
+}
+</script>
+</body>
+</html>

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-  <title>AU Road Assistant</title>
+  <title>DRIVER 2040</title>
 
   <link
     rel="stylesheet"
@@ -53,7 +53,7 @@
       padding: 15px;
       margin-bottom: 10px;
       border: none;
-      border-radius: 10px;
+      border-radius: 4px;
       font-size: 18px;
       font-weight: bold;
       cursor: pointer;
@@ -72,7 +72,7 @@
     .info {
       background: #1f2933;
       padding: 12px;
-      border-radius: 10px;
+      border-radius: 4px;
       margin-top: 5px;
       line-height: 1.6;
     }
@@ -87,7 +87,7 @@
 <body>
 
 <header>
-  <h1>🚗 AU Road Assistant</h1>
+  <h1>🚗 DRIVER 2040</h1>
   <p>Твоят помощник на пътя</p>
 </header>
 
@@ -96,13 +96,19 @@
 <div class="panel">
 
   <button class="gps" onclick="findMe()">
-    📍 Покажи моето местоположение
+    📍 Старт на GPS проследяване
   </button>
 
+  <button class="route" onclick="stopTracking()">Стоп на GPS</button>
   <button class="route" onclick="openRoute()">
     🧭 Маршрут до България
   </button>
 
+  <div class="info">
+    <div>Ограничение на скоростта: няма реални данни</div>
+    <div>Опасности 5 км напред: няма реални данни по маршрута</div>
+    <div><a style="color:#9bd4ff" href="http://116.203.27.226/driver2040-bg/">АПИ България – диагностика (отделен HTTP панел)</a></div>
+  </div>
   <div class="info">
     <div>GPS статус: <span id="status" class="status">чака...</span></div>
     <div>Ширина: <span id="lat">---</span></div>
@@ -122,13 +128,15 @@ const map = L.map('map').setView([48.5, 15.5], 5);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
 }).addTo(map);
-let marker, circle;
+let marker, circle, watchId = null, firstFix = true;
 function findMe() {
   const status = document.getElementById('status');
   if (!window.isSecureContext) { status.textContent = 'GPS изисква HTTPS'; return; }
   if (!navigator.geolocation) { status.textContent = 'GPS не се поддържа'; return; }
+  if (watchId !== null) return;
+  firstFix = true;
   status.textContent = 'Търси GPS...';
-  navigator.geolocation.getCurrentPosition(({coords}) => {
+  watchId = navigator.geolocation.watchPosition(({coords}) => {
     const {latitude, longitude, accuracy} = coords;
     const pos = [latitude, longitude];
     document.getElementById('lat').textContent = latitude.toFixed(5);
@@ -137,9 +145,16 @@ function findMe() {
     status.textContent = 'Активен';
     if (marker) marker.setLatLng(pos); else marker = L.marker(pos).addTo(map);
     if (circle) circle.setLatLng(pos).setRadius(accuracy); else circle = L.circle(pos, {radius: accuracy}).addTo(map);
-    map.setView(pos, 15);
-  }, error => { status.textContent = ({1:'Разреши достъпа до GPS',2:'Няма GPS сигнал',3:'GPS не отговаря'})[error.code] || 'GPS грешка'; }, {enableHighAccuracy:true, timeout:15000, maximumAge:0});
+    if (firstFix) { map.setView(pos, 15); firstFix = false; } else { map.panTo(pos, {animate:false}); }
+  }, error => { status.textContent = ({1:'Разреши достъпа до GPS',2:'Няма GPS сигнал',3:'GPS не отговаря'})[error.code] || 'GPS грешка'; if(error.code === 1 && watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; } }, {enableHighAccuracy:true, timeout:15000, maximumAge:0});
 }
+function stopTracking() {
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+  document.getElementById('status').textContent = 'Спрян';
+}
+window.addEventListener('pagehide', stopTracking);
+if (!window.isSecureContext) document.getElementById('status').textContent = 'GPS изисква HTTPS';
 function openRoute() {
   const url = new URL('https://www.google.com/maps/dir/');
   url.searchParams.set('api','1');
